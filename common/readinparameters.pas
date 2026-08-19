@@ -63,6 +63,18 @@ Type
     Part1, Part2: double;
   End;
 
+  TRoutingDetailed = Record
+    DecisionPath: string;
+    CellDecision: string;
+    RiverDecision: string;
+    LandEarlyDecision: string;
+    DirectionDecision: string;
+    CandidateDecision: string;
+    FindLowerDecision: string;
+    PostprocessDecision: string;
+    DecisionValues: string;
+  End;
+
   TInvRouting = Record
     size: integer;
     up_X: array of integer;
@@ -83,6 +95,7 @@ Type
   end;
 
   TRoutingArray = array Of array Of TRouting;
+  TRoutingDetailedArray = array Of array Of TRoutingDetailed;
   //Record is converted to 3D matrix
 
   TRoutingInvArray = array of array of TInvRouting;
@@ -257,6 +270,7 @@ Var
   totsurface: double;
 
   Routing: TRoutingArray;
+  Routing_Detailed: TRoutingDetailedArray;
   OutletArray : TIntMatrix;
   RainData: TRainRecordArray;
 

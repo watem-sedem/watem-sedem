@@ -16,6 +16,54 @@ Procedure Write_RFactor;
 
 Implementation
 
+Function CleanRoutingDetailValue(value: string): string;
+Begin
+  CleanRoutingDetailValue := StringReplace(value, #9, ' ', [rfReplaceAll]);
+  CleanRoutingDetailValue := StringReplace(CleanRoutingDetailValue, #10, ' ', [rfReplaceAll]);
+  CleanRoutingDetailValue := StringReplace(CleanRoutingDetailValue, #13, ' ', [rfReplaceAll]);
+End;
+
+Procedure Write_Routing_Detailed_Table;
+Var
+  routingfile: textfile;
+  k,l : integer;
+  sep: char;
+
+Begin
+  setcurrentDir(File_output_dir);
+  sep := #9;
+  assignfile(routingfile, 'routing_detailed.txt');
+  rewrite(routingfile);
+  Writeln(routingfile,
+          'col'+sep+'row'+sep+'target1col'+sep+'target1row'+sep+'part1'+sep+'distance1'+sep+'target2col'+sep+'target2row'+sep+'part2'+sep+'distance2'+sep+
+          'decision_path'+sep+'decision_cell'+sep+'decision_river'+sep+'decision_land_early'+sep+'decision_direction'+sep+'decision_candidate'+sep+
+          'decision_find_lower'+sep+'decision_postprocess'+sep+'decision_values');
+
+  For k := 1 To nrow Do
+    For l := 1 To ncol Do
+      begin
+      if (Routing[k,l].Target1Col <1) and (Routing[k,l].Target2Col <1) then continue; // skip empty rows
+      Writeln(routingfile,  IntToStr(l)+sep+ IntToStr(k) + sep
+      + IntToStr(Routing[k,l].Target1Col)  + sep + IntToStr(Routing[k,l].Target1Row)+ sep +
+      floattostr(Routing[k,l].part1)+ sep + floattostr(Distance1(Routing,k,l)) + sep
+      + IntToStr(Routing[k,l].Target2Col)  + sep + IntToStr(Routing[k,l].Target2Row)+ sep +
+      floattostr(Routing[k,l].part2)+ sep + floattostr(Distance2(Routing,k,l)) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].DecisionPath) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].CellDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].RiverDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].LandEarlyDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].DirectionDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].CandidateDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].FindLowerDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].PostprocessDecision) + sep +
+      CleanRoutingDetailValue(Routing_Detailed[k,l].DecisionValues)
+      );
+
+      end;
+
+  closefile(routingfile);
+End;
+
 Procedure Write_maps;
 Begin
 
@@ -118,6 +166,8 @@ Begin
       end;
 
   closefile(routingfile);
+
+  Write_Routing_Detailed_Table;
 
 End;
 

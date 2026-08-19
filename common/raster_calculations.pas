@@ -46,6 +46,41 @@ Implementation
 Const
   Earth_DegToMeter = 111319.444444444;
 
+Procedure ClearRoutingDetail(i,j: integer);
+Begin
+  Routing_Detailed[i,j].DecisionPath := '';
+  Routing_Detailed[i,j].CellDecision := '';
+  Routing_Detailed[i,j].RiverDecision := '';
+  Routing_Detailed[i,j].LandEarlyDecision := '';
+  Routing_Detailed[i,j].DirectionDecision := '';
+  Routing_Detailed[i,j].CandidateDecision := '';
+  Routing_Detailed[i,j].FindLowerDecision := '';
+  Routing_Detailed[i,j].PostprocessDecision := '';
+  Routing_Detailed[i,j].DecisionValues := '';
+End;
+
+Procedure AppendDecisionPath(i,j: integer; Decision: string);
+Begin
+  If Routing_Detailed[i,j].DecisionPath <> '' Then
+    Routing_Detailed[i,j].DecisionPath := Routing_Detailed[i,j].DecisionPath + '>';
+  Routing_Detailed[i,j].DecisionPath := Routing_Detailed[i,j].DecisionPath + Decision;
+End;
+
+Procedure AddDecisionValue(i,j: integer; Key, Value: string);
+Begin
+  If Routing_Detailed[i,j].DecisionValues <> '' Then
+    Routing_Detailed[i,j].DecisionValues := Routing_Detailed[i,j].DecisionValues + ';';
+  Routing_Detailed[i,j].DecisionValues := Routing_Detailed[i,j].DecisionValues + Key + '=' + Value;
+End;
+
+Function BoolDecision(Value: boolean): string;
+Begin
+  If Value Then
+    BoolDecision := 'true'
+  Else
+    BoolDecision := 'false';
+End;
+
 Function X_Resolution(): double;
 
 Var
@@ -94,12 +129,16 @@ Begin
 
   //Dimensions of the Routing matrix are set so that they are equal to the input maps
   SetLength(Routing,nrow+1);
+  SetLength(Routing_Detailed,nrow+1);
   For i := Low(Routing) To high(Routing) Do
     Setlength(Routing[i],ncol+1);
+  For i := Low(Routing_Detailed) To high(Routing_Detailed) Do
+    Setlength(Routing_Detailed[i],ncol+1);
   //The values in all records are filled for the routing matrix
   For i:= 1 To nrow Do
     For j:= 1 To ncol Do
       Begin
+        ClearRoutingDetail(i,j);
         Routing[i,j].Target1Row := -99;
         Routing[i,j].Target1Col := -99;
         Routing[i,j].Target2Row := -99;
@@ -113,15 +152,27 @@ Begin
     For j:= 1 To ncol Do
       Begin
         //Same for columns
-        If PRC[i,j]=OUTSIDE_STUDY_AREA Then continue;
+        If PRC[i,j]=OUTSIDE_STUDY_AREA Then
+          Begin
+            Routing_Detailed[i,j].CellDecision := 'outside_study_area';
+            AppendDecisionPath(i,j, 'cell=outside_study_area');
+            continue;
+          End;
         If IsRiver(i,j) Then
           //Routing procedure for rivers (once water has entered a river it has to stay in the river)
           begin
+               Routing_Detailed[i,j].CellDecision := 'river';
+               AppendDecisionPath(i,j, 'cell=river');
+               AddDecisionValue(i,j, 'river_routing_enabled', BoolDecision(river_routing));
                if river_routing then
                   DistributeRiver_Routing(i, j);
           end
         Else //Routing procedure for all other cells
+          Begin
+          Routing_Detailed[i,j].CellDecision := 'land';
+          AppendDecisionPath(i,j, 'cell=land');
           DistributeTilDirEvent_Routing(i,j, Topo);
+          End;
       End;
 
   if force_routing then
@@ -137,6 +188,10 @@ Begin
         Routing[i,j].Part1 := 1;
         Routing[i,j].Part2 := 0.0;
         Routing[i,j].One_Target:=True;
+        AppendDecisionPath(i,j, 'forced_routing=true');
+        Routing_Detailed[i,j].PostprocessDecision := 'forced_routing_override';
+        AddDecisionValue(i,j, 'forced_target_row', IntToStr(forced_routing[k].TargetRow));
+        AddDecisionValue(i,j, 'forced_target_col', IntToStr(forced_routing[k].TargetCol));
 
       End;
 
@@ -182,6 +237,8 @@ begin
           delta1 := (t_r/nrow - i/nrow +t_c/ncol - j/ncol) /4000;
           if ring and (dtm[t_r, t_c] >dtm[i,j] + delta1) then
           begin
+             AppendDecisionPath(i,j, 'postprocess=remove_target1_pairwise_ring');
+             Routing_Detailed[i,j].PostprocessDecision := 'remove_target1_pairwise_ring';
              Routing[i,j].Part1:=0;
              Routing[i,j].Target1Col:= -99;
              Routing[i,j].Target1Row:= -99;
@@ -207,6 +264,8 @@ begin
            ((j=routing[t_r,t_c].Target2Col) and (i = routing[t_r,t_c].Target2Row) )   ;
           if ring and ((dtm[t_r, t_c] ) >dtm[i,j] + delta1) then
           begin
+            AppendDecisionPath(i,j, 'postprocess=remove_target2_pairwise_ring');
+            Routing_Detailed[i,j].PostprocessDecision := 'remove_target2_pairwise_ring';
                Routing[i,j].Target2Col:= -99;
                Routing[i,j].Target2Row:= -99;
                Routing[i,j].Part2:= 0;
@@ -222,6 +281,8 @@ begin
       // check if routing has no target: find a lower cell in the neighborhood and route there
       if (Routing[i,j].target1col<1) and (Routing[i,j].target2col <1) and ((not outlet_select) or (outlet[i,j]=0)) and (PRC[i,j]<>RIVER) then
         begin
+          AppendDecisionPath(i,j, 'postprocess=find_lower_for_missing_target');
+          Routing_Detailed[i,j].PostprocessDecision := 'find_lower_for_missing_target';
           if FindLower(i,j,max_kernel) then
             begin
                 t_c :=  Routing[i,j].Target1Col ;
@@ -641,6 +702,7 @@ var
   w: integer;
 Begin
   segment := rivseg[i,j];
+  AddDecisionValue(i,j, 'river_segment', IntToStr(segment));
 
   OK := false;
 
@@ -650,6 +712,9 @@ Begin
 
   if (river_routing_map[i,j]>0)  then
     begin
+    AppendDecisionPath(i,j, 'river=explicit_direction');
+    Routing_Detailed[i,j].RiverDecision := 'explicit_direction';
+    AddDecisionValue(i,j, 'river_direction', IntToStr(river_routing_map[i,j]));
     Follow_Direction(routing, river_routing_map,i,j);
     OK:= true;
     end;
@@ -660,9 +725,14 @@ Begin
       // no more adjectant cells in the segment --> flow to next segment
 
       nextsegment := river_adjectant[segment];
+      AddDecisionValue(i,j, 'river_next_segment', IntToStr(nextsegment));
 
       if (nextsegment = 0) then
+        begin
+        AppendDecisionPath(i,j, 'river=no_next_segment');
+        Routing_Detailed[i,j].RiverDecision := 'no_next_segment';
         exit;
+        end;
 
       w:=1;
 
@@ -690,6 +760,8 @@ Begin
           Until ((check)Or(W>max_kernel));
           If (W>max_kernel) Then
           begin
+              AppendDecisionPath(i,j, 'river=next_segment_not_found');
+              Routing_Detailed[i,j].RiverDecision := 'next_segment_not_found';
               Routing[i,j].One_Target := False;
               Routing[i,j].Target1Row := -99;
               Routing[i,j].Target1Col := -99;
@@ -699,6 +771,10 @@ Begin
     end;
     if ((rowmin<>0) or (colmin<>0)) then
     begin
+      AppendDecisionPath(i,j, 'river=next_segment_found');
+      Routing_Detailed[i,j].RiverDecision := 'next_segment_found';
+      AddDecisionValue(i,j, 'river_target_row_offset', IntToStr(ROWMIN));
+      AddDecisionValue(i,j, 'river_target_col_offset', IntToStr(COLMIN));
       Routing[i,j].One_Target := true;
       Routing[i,j].Target1Row := I+ROWMIN;
       Routing[i,j].Target1Col := J+COLMIN;
@@ -746,6 +822,8 @@ Var
   K1,K2,l1,L2,ROWMIN,COLMIN,K,L, Area : integer;
   closeriver, closeditchdam, criterium: boolean;
   target1_lc_ok, target2_lc_ok, keep_two_targets: boolean;
+  use_tillage_direction: boolean;
+  logreg_value: double;
   Direction : single;
 Begin
   closeriver := false;
@@ -761,6 +839,9 @@ Begin
 
   If (Include_buffer) And (Buffermap[i,j] <> 0) Then
     Begin
+     AppendDecisionPath(i,j, 'land_early=buffer');
+     Routing_Detailed[i,j].LandEarlyDecision := 'buffer';
+     AddDecisionValue(i,j, 'buffer_id', IntToStr(Buffermap[i,j]));
      Apply_Buffer(i,j);
      // we should process dam, ditch and buffer if it is the endpoint of the buffer,
      // otherwise we should skip further steps.
@@ -769,12 +850,18 @@ Begin
 
     If (Include_ditch) And (Ditch_map[i,j] <> 0) Then
     Begin
+      AppendDecisionPath(i,j, 'land_early=ditch');
+      Routing_Detailed[i,j].LandEarlyDecision := 'ditch';
+      AddDecisionValue(i,j, 'ditch_direction', IntToStr(Ditch_map[i,j]));
       Follow_Direction(routing, ditch_map, i, j);
       exit;
     End;
 
   If (Include_dam) And (Dam_map[i,j] <> 0) Then         // same as for ditches
     Begin
+      AppendDecisionPath(i,j, 'land_early=dam');
+      Routing_Detailed[i,j].LandEarlyDecision := 'dam';
+      AddDecisionValue(i,j, 'dam_direction', IntToStr(Dam_map[i,j]));
       Follow_Direction(routing, dam_map, i, j);
       exit;
     End;
@@ -823,6 +910,10 @@ Begin
       Routing[i,j].Target1Row := i+ROWMIN;
       Routing[i,j].Target1Col := j+COLMIN;
       Routing[i,j].Part1 := 1.0;
+      AppendDecisionPath(i,j, 'land_early=adjacent_river');
+      Routing_Detailed[i,j].LandEarlyDecision := 'adjacent_river';
+      AddDecisionValue(i,j, 'adjacent_river_target_row_offset', IntToStr(ROWMIN));
+      AddDecisionValue(i,j, 'adjacent_river_target_col_offset', IntToStr(COLMIN));
       //An identifier 1 is put in the cell when it has been evaluated
       exit;
     End; // end closeriver
@@ -854,6 +945,10 @@ Begin
           Routing[i,j].Target1Row := i+ROWMIN;
           Routing[i,j].Target1Col := j+COLMIN;
           Routing[i,j].Part1 := 1.0;
+          AppendDecisionPath(i,j, 'land_early=adjacent_ditch_or_dam');
+          Routing_Detailed[i,j].LandEarlyDecision := 'adjacent_ditch_or_dam';
+          AddDecisionValue(i,j, 'adjacent_ditch_dam_target_row_offset', IntToStr(ROWMIN));
+          AddDecisionValue(i,j, 'adjacent_ditch_dam_target_col_offset', IntToStr(COLMIN));
           exit;
          end;
      end;
@@ -865,9 +960,19 @@ Begin
       l1 := 0;
       k2 := 0;
       l2 := 0;
-      If (Not(Topo)) and (PRC[i,j] > 0) And (LogReg(i,j)<0.5) // If tillage direction
+      Routing_Detailed[i,j].LandEarlyDecision := 'none';
+      AppendDecisionPath(i,j, 'land_early=none');
+      logreg_value := 1.0;
+      If (Not(Topo)) and (PRC[i,j] > 0) Then
+        logreg_value := LogReg(i,j);
+      use_tillage_direction := (Not(Topo)) and (PRC[i,j] > 0) And (logreg_value<0.5);
+      AddDecisionValue(i,j, 'logreg', FloatToStr(logreg_value));
+      AddDecisionValue(i,j, 'topo', BoolDecision(Topo));
+      If use_tillage_direction // If tillage direction
         Then   //if logReg<0.5 then flow direction is determined by tillage direction
         Begin
+          AppendDecisionPath(i,j, 'direction=tillage');
+          Routing_Detailed[i,j].DirectionDecision := 'tillage';
           Direction := degtorad(TilDir[i,j]);
           If SlopeDir(Direction,i,j,DTM)>0.0 Then
             Direction := Direction+Pi;
@@ -876,7 +981,11 @@ Begin
           //Direction wordt aangepast aan de ploegrichting
         End
       Else
+        Begin
+        AppendDecisionPath(i,j, 'direction=aspect');
+        Routing_Detailed[i,j].DirectionDecision := 'aspect';
         Direction := aspect[i,j];
+        End;
       //Direction wordt gelijkgesteld aan de steilste helling
 
       CSN := (ABS(cos(Direction)))/(ABS(SIN(Direction))+ABS(COS(Direction)));
@@ -894,6 +1003,7 @@ Begin
 //This is done to determine the coordinates of two cardinal neighboring cells to which material will flow
       If (Direction >= 0.0) And (Direction <= (PI/2)) Then //Eerste kwadrant
         Begin
+          AddDecisionValue(i,j, 'direction_quadrant', '1');
           PART1 := Area*CSN;
 
 //PART1 = de absolute waarde van de upslope area die wordt verplaatst; OPGELET: noorden is boven dus de hoek gaat van boven naar rechts!!!!! (dus sin en cos worden omgewisseld tov de 'normale' berekening!!!)
@@ -913,6 +1023,7 @@ Begin
         Begin
           If (Direction > (PI/2)) And (Direction < PI) Then //tweede kwadrant
             Begin
+              AddDecisionValue(i,j, 'direction_quadrant', '2');
               PART1 := Area*SN;
               PART2 := Area*CSN;
               K1 := 0;
@@ -928,6 +1039,7 @@ Begin
             Begin
               If (Direction >= PI)And (Direction<= (PI*1.5)) Then //Derde kwadrant
                 Begin
+                  AddDecisionValue(i,j, 'direction_quadrant', '3');
                   PART1 := Area*CSN;
                   PART2 := Area*SN;
                   K1 := 1;
@@ -943,6 +1055,7 @@ Begin
                 Begin
                   If (Direction>(PI*1.5))Then //Vierde kwadrant
                     Begin
+                      AddDecisionValue(i,j, 'direction_quadrant', '4');
                       PART1 := Area*SN;
                       PART2 := Area*CSN;
                       K1 := 0;
@@ -962,8 +1075,16 @@ Begin
 // Simplified candidate-filtering phase:
 // keep the original two-target split only when both targets are downslope
 // and land-cover compatible with the source; otherwise use FindLower.
+      AddDecisionValue(i,j, 'candidate1_row_offset', IntToStr(k1));
+      AddDecisionValue(i,j, 'candidate1_col_offset', IntToStr(l1));
+      AddDecisionValue(i,j, 'candidate2_row_offset', IntToStr(k2));
+      AddDecisionValue(i,j, 'candidate2_col_offset', IntToStr(l2));
+      AddDecisionValue(i,j, 'candidate_part1', FloatToStr(part1));
+      AddDecisionValue(i,j, 'candidate_part2', FloatToStr(part2));
       if (DTM[i+k1,j+l1] > DTM[i,j]) or (DTM[i+k2,j+l2] > DTM[i,j]) then
         begin
+          AppendDecisionPath(i,j, 'candidate_filter=higher_than_source');
+          Routing_Detailed[i,j].CandidateDecision := 'higher_than_source';
           part1 := 0.0;
           part2 := 0.0;
         end
@@ -972,16 +1093,28 @@ Begin
           target1_lc_ok := (PRC[i+k1,j+l1] = PRC[i,j]) or ((PRC[i,j] >= 1) and (PRC[i+k1,j+l1] = GRASS_STRIP));
           target2_lc_ok := (PRC[i+k2,j+l2] = PRC[i,j]) or ((PRC[i,j] >= 1) and (PRC[i+k2,j+l2] = GRASS_STRIP));
           keep_two_targets := target1_lc_ok and target2_lc_ok;
+          AddDecisionValue(i,j, 'target1_landcover_ok', BoolDecision(target1_lc_ok));
+          AddDecisionValue(i,j, 'target2_landcover_ok', BoolDecision(target2_lc_ok));
 
           if not keep_two_targets then
             begin
+              AppendDecisionPath(i,j, 'candidate_filter=landcover_incompatible');
+              Routing_Detailed[i,j].CandidateDecision := 'landcover_incompatible';
               part1 := 0.0;
               part2 := 0.0;
+            end
+          else
+            begin
+              AppendDecisionPath(i,j, 'candidate_filter=keep_two_targets');
+              Routing_Detailed[i,j].CandidateDecision := 'keep_two_targets';
             end;
         end;
 
       If ((PART1=0.0)And(PART2=0.0)) Then
-        FindLower(i,j,  max_kernel)
+        begin
+        AppendDecisionPath(i,j, 'fallback=find_lower');
+        FindLower(i,j,  max_kernel);
+        end
       Else
         Begin
           // normal case part1 or part2 <> 0
@@ -1079,6 +1212,9 @@ check_differentparcel, check_river, check_sameparcel: boolean;
     Until check_river or check_sameparcel or check_differentparcel Or (W>max_kernel);
     If (W>max_kernel) Then
     begin
+      AppendDecisionPath(i,j, 'find_lower=not_found');
+      Routing_Detailed[i,j].FindLowerDecision := 'not_found';
+      AddDecisionValue(i,j, 'find_lower_search_window', IntToStr(W));
         Routing[i,j].One_Target := False;
         Routing[i,j].Target1Row := -99;
         Routing[i,j].Target1Col := -99;
@@ -1094,6 +1230,10 @@ check_differentparcel, check_river, check_sameparcel: boolean;
 
     If check_sameparcel Then    // If receiving cell is in same parcel
       Begin
+        AppendDecisionPath(i,j, 'find_lower=sameparcel_or_grass_strip');
+        Routing_Detailed[i,j].FindLowerDecision := 'sameparcel_or_grass_strip';
+        AddDecisionValue(i,j, 'find_lower_target_row_offset', IntToStr(ROWMIN));
+        AddDecisionValue(i,j, 'find_lower_target_col_offset', IntToStr(COLMIN));
         Routing[i,j].One_Target := True;
         Routing[i,j].Target1Row := i+ROWMIN;
         Routing[i,j].Target1Col := j+COLMIN;
@@ -1104,6 +1244,18 @@ check_differentparcel, check_river, check_sameparcel: boolean;
       End
     Else           // if receiving cell belongs to a different parcel
       Begin
+        If check_river Then
+          Begin
+            AppendDecisionPath(i,j, 'find_lower=river');
+            Routing_Detailed[i,j].FindLowerDecision := 'river';
+          End
+        Else
+          Begin
+            AppendDecisionPath(i,j, 'find_lower=differentparcel');
+            Routing_Detailed[i,j].FindLowerDecision := 'differentparcel';
+          End;
+        AddDecisionValue(i,j, 'find_lower_target_row_offset', IntToStr(ROWMIN2));
+        AddDecisionValue(i,j, 'find_lower_target_col_offset', IntToStr(COLMIN2));
         Routing[i,j].One_Target := True;
         Routing[i,j].Target1Row := i+ROWMIN2;
         Routing[i,j].Target1Col := j+COLMIN2;
@@ -1436,6 +1588,7 @@ Begin
   If Buffermap[i,j] <= Number_of_Buffers Then
     // center of the buffer drains to lowest neighbour
     Begin
+      AddDecisionValue(i,j, 'buffer_kind', 'center');
       w := 1;
       Repeat
         Minimum := 99999999.9;
@@ -1456,6 +1609,8 @@ Begin
                   Routing[i,j].Target2Col := -99;
                   Routing[i,j].Part2 := 0;
                   Routing[i,j].One_Target := True;
+                  AddDecisionValue(i,j, 'buffer_candidate_row_offset', IntToStr(k));
+                  AddDecisionValue(i,j, 'buffer_candidate_col_offset', IntToStr(l));
 
                   If (buffermap[i+k,j+l] <> buffermap[i,j]+16384) Then
                     //Check will be true when the target cell does not belong to the same buffer
@@ -1491,6 +1646,9 @@ Begin
 
       center_x :=BufferData[center_id].row;
       center_y :=BufferData[center_id].col;
+      AddDecisionValue(i,j, 'buffer_kind', 'cell');
+      AddDecisionValue(i,j, 'buffer_center_row', IntToStr(center_x));
+      AddDecisionValue(i,j, 'buffer_center_col', IntToStr(center_y));
 
       Routing[i,j].Target1Row := center_x;
       Routing[i,j].Target1Col := center_y;
